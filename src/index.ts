@@ -19,6 +19,7 @@ import { boundedMessage, refreshedRun, refreshBudget, refreshPoint } from './cor
 import { registerReportRenderer, type ReportDetails } from './report-message.ts';
 import { memoryTools } from './tools.ts';
 import { result, searchTool } from './core/tools.ts';
+import { DEFAULT_SETTINGS } from './settings.ts';
 import { Children, loadedBuiltins, modelsTool, refreshContextFiles, TASKS, type ReportOptions } from './agents.ts';
 import { isActiveRun, isHandingOff, type RunInfo } from './runs.ts';
 import { exportBrowser } from './browser.ts';
@@ -161,18 +162,43 @@ export default function optchat(pi: ExtensionAPI) {
   pi.on('model_select', (event, ctx) => { rememberMain(ctx); dropDeferredBridgeTools(event.model); });
   pi.on('thinking_level_select', (_event, ctx) => rememberMain(ctx));
   // The t3 bridge force-activates its deferred `mcp__t3-code__*` tools while the current model
-  // speaks the completions API (completion gateways drop calls to undeclared tools), and no later
-  // event undoes that, so the schemas stay declared on every request (~17K tokens; Groq 413s on
-  // the 8K TPM free tier). Once the current model is on another API, drop them again; the bridge
-  // re-activates them itself if a completions model becomes current.
-  const dropDeferredBridgeTools = (model: { api?: string } | undefined) => {
-    if (!model || model.api === 'openai-completions') return;
-    const deferred = new Set(pi.getAllTools().filter(tool => tool.exposure === 'deferred' && tool.name.startsWith('mcp__t3-code__')).map(tool => tool.name));
+  // speaks the completions API (completion gateways drop calls to undeclared tools), on every
+  // session_start/session_tree/model_select, so the schemas stay declared on every request
+  // (~17K tokens; Groq 413s on the 8K TPM free tier). Once the current model is on another API,
+  // drop them again; the bridge re-activates them itself if a completions model becomes current.
+  // `lazyT3Tools` (default on) keeps them deferred for completions models from providers that can
+  // follow the lazy loadout too: the model discovers tools with tool_search and calls them once
+  // tool_search has activated them. This extension loads after the bridge (CLI extensions load
+  // before packages), so a drop on the bridge's own reconcile events runs after it and wins.
+  const LAZY_COMPLETIONS_PROVIDERS = new Set(['nvidia', 'groq', 'openrouter']);
+  // Tools the model reached through tool_search stay declared: dropping them again would leave
+  // calls the session history already shows undeclared, the exact drop the bridge's gate guards.
+  const toolSearchActivated = new Set<string>();
+  const deferredBridgeTools = () => new Set(pi.getAllTools().filter(tool => tool.exposure === 'deferred' && tool.name.startsWith('mcp__t3-code__')).map(tool => tool.name));
+  pi.on('tool_execution_end', event => {
+    if (event.toolName !== 'tool_search') return;
+    const declared = pi.getActiveTools();
+    for (const name of deferredBridgeTools()) if (declared.includes(name)) toolSearchActivated.add(name);
+  });
+  const dropDeferredBridgeTools = (model: { api?: string; provider?: string } | undefined) => {
+    const deferredNow = deferredBridgeTools();
+    if (!model) return;
+    const profile = active;
+    if (model.api === 'openai-completions' &&
+        (!(profile?.config.lazyT3Tools ?? DEFAULT_SETTINGS.lazyT3Tools) ||
+         !LAZY_COMPLETIONS_PROVIDERS.has(model.provider?.toLowerCase() ?? ''))) return;
+    const deferred = deferredNow;
     if (deferred.size === 0) return;
-    const active = pi.getActiveTools();
-    const kept = active.filter(name => !deferred.has(name));
-    if (kept.length !== active.length) pi.setActiveTools(kept);
+    const declared = pi.getActiveTools();
+    const kept = declared.filter(name => !deferred.has(name) || toolSearchActivated.has(name));
+    if (kept.length !== declared.length) pi.setActiveTools(kept);
   };
+  // The bridge reconciles on these too; drop after it, so a lazy completions model keeps its loadout.
+  pi.on('session_start', (_event, ctx) => dropDeferredBridgeTools(ctx.model));
+  pi.on('session_tree', (_event, ctx) => dropDeferredBridgeTools(ctx.model));
+  // The bridge also reconciles in its own before_agent_start, the last re-add before the request.
+  // Our package loads after the CLI bridge extension, so this handler fires after that reconcile.
+  pi.on('before_agent_start', (_event, ctx) => dropDeferredBridgeTools(ctx.model));
   // t3 drives this session over RPC but (0.1.12) cannot push a mid-thread picker switch into the
   // live Pi process, so follow the thread's row in t3's state DB and switch here when it changes.
   // Started from restoreMain so only a profile-owning session follows; joined windows and one-shot

@@ -58,7 +58,10 @@ test('zoom returns the built half when the other is not summarized yet, and a ba
     memory.append('talk', 'long answer '.repeat(100));
     memory.append('user', 'Thanks.');
     await memory.settle(AbortSignal.timeout(2000));
-    assert.equal(memory.zoom(0, 2), '0+1|user: A short question.\n1+1|(not summarized yet: zoom it)');
+    assert.equal(memory.zoom(0, 2).split('\n')[0], '0+1|user: A short question.');
+    // A pending half answers with its build state and a raw excerpt, not a dead-end placeholder.
+    const pending = memory.zoom(0, 2).split('\n')[1];
+    assert.match(pending, /^1\+1\|summary pending; retry zoom in ~\d+s — raw start: long answer .*\u2026$/);
     assert.throws(() => memory.zoom(1, 2), /No line 1\+2: .*roots: 0\+2, 2\+1\./);
   } finally { await memory.close(); removeDir(dir); }
 });

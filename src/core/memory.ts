@@ -38,6 +38,8 @@ export class Refused extends Error {}
 const key = ({ l, i }: Part) => l * 2 ** 40 + i;
 const UNBUILT = '(not summarized yet: zoom it)';
 const CLIPPED = '(not summarized: zoom it)';
+/** The byte budget of a pending node's raw excerpt in a zoom answer (#NVL). */
+const PENDING_EXCERPT = 600;
 export const start = ({ l, i }: Part) => i * 2 ** l;
 export const end = (part: Part) => start(part) + 2 ** part.l;
 // ignoreBOM keeps a leading U+FEFF, as Buffer did.
@@ -206,6 +208,23 @@ export class Memory {
   /** A built node's text, from the store. */
   summary(part: Part) { return this.node(part) ? this.unsaved.summaries.get(key(part)) ?? this.store.summary(part) : undefined; }
   private line(part: Part) { return this.summary(part) ?? UNBUILT; }
+  /** A zoom's line for an aggregate node: built summaries as in the view; a pending node answers with its build state and a
+   * raw excerpt of the messages it covers, so a zoom into a pending node still gives the model something to read instead of a
+   * dead-end "(not summarized yet)" it would only re-zoom (#NVL: 10 unbuilt zooms in a row). */
+  private zoomLine(part: Part) {
+    const summary = this.summary(part);
+    if (summary !== undefined) return summary;
+    const { done, total, retryIn } = this.progress();
+    const state = retryIn !== undefined ? `summary pending; retry zoom in ~${Math.max(1, Math.ceil(retryIn / 1000))}s`
+      : this.active > 0 ? `summary pending; building (${done}/${total} done); zoom again in ~30s`
+      : total > done ? `summary pending; ${total - done} queued; zoom again in ~60s`
+      : `summary pending; nothing is building it now; zoom again after the next turn`;
+    const raw: string[] = [];
+    // The first message always comes along, so one huge message still leaves an excerpt.
+    for (let i = start(part); i < end(part) && (raw.length === 0 || bytes(raw.join('\n')) < PENDING_EXCERPT); i++) raw.push(this.text(i));
+    const full = flat(raw.join('\n')), excerpt = cut(full);
+    return `${state} — raw start: ${excerpt}${raw.length < end(part) - start(part) || full.length > excerpt.length ? '…' : ''}`;
+  }
   /** `write`, with `text` kept in `unsaved` until the write has finished. */
   private keeping(unsaved: Map<number, string>, id: number, text: string, write: () => Promise<void> | undefined) {
     unsaved.set(id, text);
@@ -431,10 +450,11 @@ export class Memory {
     }
     if (offset !== undefined) throw new Error('offset and limit page one message: use them with n = 1.');
     const l = Math.log2(n) - 1, i = 2 * id / n;
-    // A half not built yet shows as in the view, so the other half still comes back.
+    // A half not built yet answers with its build state and a raw excerpt instead of the view's bare
+    // "(not summarized yet)", which made models re-zoom unbuilt nodes until aborted (#NVL).
     return [0, 1].map(offset => {
       const part = { l, i: i + offset };
-      return `${start(part)}+${2 ** l}|${flat(this.line(part))}`;
+      return `${start(part)}+${2 ** l}|${flat(this.zoomLine(part))}`;
     }).join('\n');
   }
   /** The largest whole lines covering the chat, oldest first: one per power of two in the message count. */
