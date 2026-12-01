@@ -185,13 +185,14 @@ export default function optchat(pi: ExtensionAPI) {
     t3Follow.started = true;
     Object.assign(t3Follow, startT3ModelFollow(async choice => {
       const follow = followCtx;
-      if (!follow || restoring) return;
+      if (!follow || restoring) { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] skip ${choice.provider}/${choice.modelId} restoring=${restoring} ctx=${Boolean(follow)}`); return false; }
       const model = follow.modelRegistry.find(choice.provider, choice.modelId);
-      if (!model) return;
+      if (!model) { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] unknown model ${choice.provider}/${choice.modelId}`); return false; }
       const current = follow.model?.provider === choice.provider && follow.model.id === choice.modelId;
-      if (!current) await pi.setModel(model).catch(() => undefined);
+      if (!current && !await pi.setModel(model).catch(error => { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] setModel failed: ${errorText(error)}`); return false; })) return false;
       if (choice.thinking && getSupportedThinkingLevels(model).includes(choice.thinking) && pi.getThinkingLevel() !== choice.thinking) pi.setThinkingLevel(choice.thinking);
       dropDeferredBridgeTools(model);
+      return true;
     }));
   };
   const restoreMain = async (ctx: ExtensionContext, { name, config: { main } }: Active) => {

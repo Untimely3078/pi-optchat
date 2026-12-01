@@ -45,7 +45,7 @@ export interface T3ModelFollow {
  * would never arrive. When T3CODE_THREAD_ID is set, poll the thread's row read-only and hand every
  * changed explicit model to `apply`; "default" (inherit) ends the follow, letting saved "main" back in.
  * Every failure disables the follow for this process rather than disturbing the session. */
-export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<void>): T3ModelFollow {
+export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<boolean>): T3ModelFollow {
   const threadId = process.env.T3CODE_THREAD_ID;
   if (!threadId) return { followsT3: () => false };
   const dbPath = process.env.OPTCHAT_T3_STATE_DB
@@ -58,14 +58,16 @@ export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<voi
     try {
       if (!db) db = new ((await import('node:sqlite')).DatabaseSync)(dbPath, { readOnly: true });
       const choice = readThreadModel(db, threadId);
+      if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] tick read ${choice ? choice.provider + '/' + choice.modelId + '/' + (choice.thinking ?? '-') : 'none'} applied=${applied ? applied.provider + '/' + applied.modelId : 'none'}`);
       seen = choice;
       if (!choice) {
         applied = undefined;
         return;
       }
       if (!sameChoice(applied, choice)) {
-        await apply(choice);
-        applied = choice;
+        const ok = await apply(choice);
+        if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] apply ${choice.provider}/${choice.modelId} -> ${ok}`);
+        if (ok) applied = choice;
       }
     } catch {
       if (db) { try { db.close(); } catch { /* already gone */ } }
