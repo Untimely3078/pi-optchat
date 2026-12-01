@@ -1,0 +1,35 @@
+diff --git a/src/index.ts b/src/index.ts
+index 2aed37a..dc8ec6c 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -157,8 +157,21 @@ export default function optchat(pi: ExtensionAPI) {
+     try { applyConfig(a.dir, a.config, { main }); }
+     catch (error) { ctx.ui.notify(`Could not save the main model to ${a.name}: ${errorText(error)}`, 'error'); }
+   };
+-  pi.on('model_select', (_event, ctx) => rememberMain(ctx));
++  pi.on('model_select', (event, ctx) => { rememberMain(ctx); dropDeferredBridgeTools(event.model); });
+   pi.on('thinking_level_select', (_event, ctx) => rememberMain(ctx));
++  // The t3 bridge force-activates its deferred `mcp__t3-code__*` tools while the current model
++  // speaks the completions API (completion gateways drop calls to undeclared tools), and no later
++  // event undoes that, so the schemas stay declared on every request (~17K tokens; Groq 413s on
++  // the 8K TPM free tier). Once the current model is on another API, drop them again; the bridge
++  // re-activates them itself if a completions model becomes current.
++  const dropDeferredBridgeTools = (model: { api?: string } | undefined) => {
++    if (!model || model.api === 'openai-completions') return;
++    const deferred = new Set(pi.getAllTools().filter(tool => tool.exposure === 'deferred' && tool.name.startsWith('mcp__t3-code__')).map(tool => tool.name));
++    if (deferred.size === 0) return;
++    const active = pi.getActiveTools();
++    const kept = active.filter(name => !deferred.has(name));
++    if (kept.length !== active.length) pi.setActiveTools(kept);
++  };
+   const restoreMain = async (ctx: ExtensionContext, { name, config: { main } }: Active) => {
+     restored = undefined;
+     if (!main) {
+@@ -178,6 +191,7 @@ export default function optchat(pi: ExtensionAPI) {
+       pi.setThinkingLevel(thinking);
+       restored = mainChoice(ctx);
+     } finally { restoring = false; }
++    dropDeferredBridgeTools(model);
+   };
+   const required = () => { if (!active) throw new Error('Choose an OptChat profile first: /optchat profile'); return active; };
+   /** The status line, and for RPC hosts what this Pi is to its profile (`optchat.role`). A window keeps both itself (rpc-window.ts). */
