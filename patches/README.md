@@ -64,3 +64,53 @@ eagerly again (~17.1K tokens → 413 on Groq's 8K TPM free tier).
   8,239) from repeated turns in one minute — the 8K TPM free tier cannot
   sustain multi-call turns; unrelated to the exposure bug. vpsbot was rolled
   back to nvidia/z-ai/glm-5.3-flash per the rollout plan.
+
+# model-switch.diff
+
+## What
+
+OptChat follows t3's per-thread model picker in sessions t3 drives
+(`T3CODE_THREAD_ID` set): `src/t3-model.ts` polls t3's state DB
+(`$T3CODE_HOME/userdata/statev2.sqlite`, read-only, every 2.5 s; path
+overridable with `OPTCHAT_T3_STATE_DB` for rigs) for the thread row's
+`modelSelection` and switches Pi whenever it changes — including mid-turn.
+While t3 names an explicit model, `restoreMain` no longer overrides it with the
+profile's saved "main" ("respect an explicit model from t3; only restore main
+when none was given"). `default` (t3's inherit slug) ends the follow so "main"
+applies again. A follow-driven switch still records "main" (rememberMain), and
+the deferred t3-tool cleanup runs after it. Started from `restoreMain`, so only
+a profile-owning session follows; joined windows and one-shot probes never do.
+
+## Why
+
+t3 0.1.12 records a mid-thread model switch in its state but cannot apply it to
+a live Pi session: the Pi adapter has no live `applyModelSelection` (Claude,
+Codex, Antigravity, FX, Kiro and Grok adapters have one), turn starts re-apply
+only the run's own selection, and bot jobs live inside one long agent turn — so
+the switch reached Pi only after the job ended, if then. Verified in thread
+`mcp:launch:830873a1…` (session 01a232e4): a switch to
+`openrouter/z-ai/glm-5.3-flash` at 19:32 while the 18:36 turn was still running
+left the session jsonl on `provider nvidia` throughout. Not restoreMain (it
+runs at session open only), not Pi's registry or key env (the instance cache
+advertises 229 openrouter models; OPENROUTER_API_KEY is in the pi process
+env), not a slug mismatch (openrouter/z-ai/glm-5.3-flash is advertised).
+
+## How to apply
+
+```
+cd /home/box/src/pi-optchat
+git apply patches/model-switch.diff   # or: cherry-pick the commit
+```
+
+New pi children pick it up on their next launch; the running session keeps the
+old code until it ends. No t3-box restart is involved. Typecheck: `npm run check`.
+
+## How to revert
+
+```
+git apply -R patches/model-switch.diff   # or: git reset --hard 997ba77
+```
+
+Sessions then keep the t3 0.1.12 behavior: picker switches apply at the next
+turn instead of mid-turn, and restoreMain always re-applies the profile's saved
+main on session open.
