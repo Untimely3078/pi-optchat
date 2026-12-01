@@ -95,6 +95,24 @@ runs at session open only), not Pi's registry or key env (the instance cache
 advertises 229 openrouter models; OPENROUTER_API_KEY is in the pi process
 env), not a slug mismatch (openrouter/z-ai/glm-5.3-flash is advertised).
 
+## First-switch fix (c15f7a5, 2026-12-01)
+
+The poller originally marked a switch  even when the apply callback
+skipped it inside restoreMain's  window, so the FIRST explicit
+choice (often set before/at session open) was silently lost and the session
+stayed on the profile's saved main. The apply callback now returns 
+only when the switch actually landed ( skip, unknown model and
+ failure all return ), and the poller only records 
+on success — the skipped choice is retried on a later tick. '
+s  (false = rejected) is honored. Debug traces for the
+whole follow are env-gated behind  (stderr).
+
+Rig re-check (/tmp/msrig, fake state DB, RPC): openrouter → groq → nvidia
+set before/mid-session each landed; get_state returned
+openrouter/z-ai/glm-5.3-flash, groq/openai/gpt-oss-120b,
+nvidia/z-ai/glm-5.3-flash in order, and the session jsonl shows all three
+providers (2 openrouter / 2 groq / 4 nvidia message entries).
+
 ## How to apply
 
 ```

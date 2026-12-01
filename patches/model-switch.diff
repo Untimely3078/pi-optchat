@@ -1,5 +1,5 @@
 diff --git a/src/index.ts b/src/index.ts
-index dc8ec6c..0f5537f 100644
+index dc8ec6c..2544ff3 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -40,6 +40,7 @@ import { createHandoffSummarizer } from './handoff.ts';
@@ -10,7 +10,7 @@ index dc8ec6c..0f5537f 100644
  
  const binding = 'optchat.profile';
  /** The profile a session is bound to; the latest binding wins. */
-@@ -172,7 +173,29 @@ export default function optchat(pi: ExtensionAPI) {
+@@ -172,7 +173,30 @@ export default function optchat(pi: ExtensionAPI) {
      const kept = active.filter(name => !deferred.has(name));
      if (kept.length !== active.length) pi.setActiveTools(kept);
    };
@@ -26,13 +26,14 @@ index dc8ec6c..0f5537f 100644
 +    t3Follow.started = true;
 +    Object.assign(t3Follow, startT3ModelFollow(async choice => {
 +      const follow = followCtx;
-+      if (!follow || restoring) return;
++      if (!follow || restoring) { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] skip ${choice.provider}/${choice.modelId} restoring=${restoring} ctx=${Boolean(follow)}`); return false; }
 +      const model = follow.modelRegistry.find(choice.provider, choice.modelId);
-+      if (!model) return;
++      if (!model) { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] unknown model ${choice.provider}/${choice.modelId}`); return false; }
 +      const current = follow.model?.provider === choice.provider && follow.model.id === choice.modelId;
-+      if (!current) await pi.setModel(model).catch(() => undefined);
++      if (!current && !await pi.setModel(model).catch(error => { if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] setModel failed: ${errorText(error)}`); return false; })) return false;
 +      if (choice.thinking && getSupportedThinkingLevels(model).includes(choice.thinking) && pi.getThinkingLevel() !== choice.thinking) pi.setThinkingLevel(choice.thinking);
 +      dropDeferredBridgeTools(model);
++      return true;
 +    }));
 +  };
    const restoreMain = async (ctx: ExtensionContext, { name, config: { main } }: Active) => {
@@ -40,7 +41,7 @@ index dc8ec6c..0f5537f 100644
      restored = undefined;
      if (!main) {
        // Nothing saved yet: record where Pi is, so later opens keep this model instead of following Pi's default.
-@@ -180,6 +203,8 @@ export default function optchat(pi: ExtensionAPI) {
+@@ -180,6 +204,8 @@ export default function optchat(pi: ExtensionAPI) {
        return;
      }
      if (pinnedModel || launch.models && !ctx.scopedModels.some(({ model }) => model.provider === main.provider && model.id === main.model)) return;
@@ -51,10 +52,10 @@ index dc8ec6c..0f5537f 100644
      try {
 diff --git a/src/t3-model.ts b/src/t3-model.ts
 new file mode 100644
-index 0000000..a9f92d8
+index 0000000..36f7989
 --- /dev/null
 +++ b/src/t3-model.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,82 @@
 +import { homedir } from 'node:os';
 +import { join } from 'node:path';
 +import type { DatabaseSync } from 'node:sqlite';
@@ -102,7 +103,7 @@ index 0000000..a9f92d8
 + * would never arrive. When T3CODE_THREAD_ID is set, poll the thread's row read-only and hand every
 + * changed explicit model to `apply`; "default" (inherit) ends the follow, letting saved "main" back in.
 + * Every failure disables the follow for this process rather than disturbing the session. */
-+export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<void>): T3ModelFollow {
++export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<boolean>): T3ModelFollow {
 +  const threadId = process.env.T3CODE_THREAD_ID;
 +  if (!threadId) return { followsT3: () => false };
 +  const dbPath = process.env.OPTCHAT_T3_STATE_DB
@@ -115,14 +116,16 @@ index 0000000..a9f92d8
 +    try {
 +      if (!db) db = new ((await import('node:sqlite')).DatabaseSync)(dbPath, { readOnly: true });
 +      const choice = readThreadModel(db, threadId);
++      if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] tick read ${choice ? choice.provider + '/' + choice.modelId + '/' + (choice.thinking ?? '-') : 'none'} applied=${applied ? applied.provider + '/' + applied.modelId : 'none'}`);
 +      seen = choice;
 +      if (!choice) {
 +        applied = undefined;
 +        return;
 +      }
 +      if (!sameChoice(applied, choice)) {
-+        await apply(choice);
-+        applied = choice;
++        const ok = await apply(choice);
++        if (process.env.OPTCHAT_T3_DEBUG) console.error(`[t3-follow] apply ${choice.provider}/${choice.modelId} -> ${ok}`);
++        if (ok) applied = choice;
 +      }
 +    } catch {
 +      if (db) { try { db.close(); } catch { /* already gone */ } }
