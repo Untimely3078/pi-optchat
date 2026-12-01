@@ -40,6 +40,7 @@ import { createHandoffSummarizer } from './handoff.ts';
 import { mainTitle, TabTitle } from './title.ts';
 import { showModelPicker, showSettings } from './settings-page.ts';
 import { showMenu } from './menu.ts';
+import { startT3ModelFollow } from './t3-model.ts';
 
 const binding = 'optchat.profile';
 /** The profile a session is bound to; the latest binding wins. */
@@ -172,7 +173,29 @@ export default function optchat(pi: ExtensionAPI) {
     const kept = active.filter(name => !deferred.has(name));
     if (kept.length !== active.length) pi.setActiveTools(kept);
   };
+  // t3 drives this session over RPC but (0.1.12) cannot push a mid-thread picker switch into the
+  // live Pi process, so follow the thread's row in t3's state DB and switch here when it changes.
+  // Started from restoreMain so only a profile-owning session follows; joined windows and one-shot
+  // probes never do. While t3 names an explicit model, saved "main" must not override it.
+  let followCtx: ExtensionContext | undefined;
+  const t3Follow = { started: false, followsT3: (): boolean => false };
+  const startT3Follow = (ctx: ExtensionContext) => {
+    followCtx = ctx;
+    if (t3Follow.started) return;
+    t3Follow.started = true;
+    Object.assign(t3Follow, startT3ModelFollow(async choice => {
+      const follow = followCtx;
+      if (!follow || restoring) return;
+      const model = follow.modelRegistry.find(choice.provider, choice.modelId);
+      if (!model) return;
+      const current = follow.model?.provider === choice.provider && follow.model.id === choice.modelId;
+      if (!current) await pi.setModel(model).catch(() => undefined);
+      if (choice.thinking && getSupportedThinkingLevels(model).includes(choice.thinking) && pi.getThinkingLevel() !== choice.thinking) pi.setThinkingLevel(choice.thinking);
+      dropDeferredBridgeTools(model);
+    }));
+  };
   const restoreMain = async (ctx: ExtensionContext, { name, config: { main } }: Active) => {
+    startT3Follow(ctx);
     restored = undefined;
     if (!main) {
       // Nothing saved yet: record where Pi is, so later opens keep this model instead of following Pi's default.
@@ -180,6 +203,8 @@ export default function optchat(pi: ExtensionAPI) {
       return;
     }
     if (pinnedModel || launch.models && !ctx.scopedModels.some(({ model }) => model.provider === main.provider && model.id === main.model)) return;
+    // t3 has named this session's model explicitly: it wins over the profile's saved "main".
+    if (t3Follow.followsT3()) return;
     const model = ctx.modelRegistry.find(main.provider, main.model), thinking = launch.thinking ?? main.thinking;
     restoring = true;
     try {
