@@ -48,6 +48,7 @@ export const peerMemories = (self: () => string | undefined, ttl = 60_000,
       const entries = (await store.load()).entries as Entry[];
       const entry: Entry = { i: entries.reduce((max, e) => Math.max(max, e?.i ?? -1), -1) + 1, kind: 'note', text,
         date: new Date().toISOString(),
+        // origin.source keeps the sending bot's own name (this profile) as the author: it is a bot, not a knowledge base, so the label stays "bot:".
         origin: { source: `bot:${self() ?? 'unknown'}`, conversation: 'knowledge-base', message: 'note', title: 'Shared knowledge base' } };
       store.append(entry);
       // Compact the tree so the new note gets summarised, using the same compressor + Memory.open path as live sessions.

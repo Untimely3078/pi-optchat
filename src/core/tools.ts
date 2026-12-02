@@ -23,8 +23,8 @@ export function searchPage(memory: Memory, text: string, before?: number) {
 }
 
 const zoomParameters = Type.Object({ id: Type.Union([Type.Integer({ minimum: 0 }), Type.String({ minLength: 1 })]), n: Type.Optional(Type.Integer({ minimum: 1 })),
-  offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: PAGE })), bot: Type.Optional(Type.String({ minLength: 1 })) });
-const dateParameters = Type.Object({ id: Type.Integer({ minimum: 0 }), bot: Type.Optional(Type.String({ minLength: 1 })) });
+  offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: PAGE })), kb: Type.Optional(Type.String({ minLength: 1 })) });
+const dateParameters = Type.Object({ id: Type.Integer({ minimum: 0 }), kb: Type.Optional(Type.String({ minLength: 1 })) });
 
 /** Other OptChat profiles' memories on this machine, openable read-only. A host without peers leaves them out. `note` appends one
  * message to a peer's memory as a knowledge-base entry; a host that can't write leaves it out. */
@@ -43,29 +43,29 @@ export function runPage(text: string, offset = 0, limit = PAGE) {
 /** `runs`, for a host with subagents, gives one's transcript by run id, live or finished, as the host writes it; undefined for
  * no such run. Without it, zoom says nothing of runs. */
 export function memoryTools(memory: () => Memory, runs?: (id: string) => string | undefined, peers?: Peers) {
-  const peer = async (bot: string): Promise<Memory> => {
-    const opened = await peers?.open(bot);
-    if (!opened) throw new Error(`No such bot memory "${bot}". Available: ${peers?.names().join(', ') || 'none'}.`);
+  const peer = async (kb: string): Promise<Memory> => {
+    const opened = await peers?.open(kb);
+    if (!opened) throw new Error(`No such knowledge base "${kb}". Available: ${peers?.names().join(', ') || 'none'}.`);
     return opened;
   };
   return [
-    { name: 'zoom', label: 'Zoom memory', description: `Open the line id+n of the view into the two lines of n/2 under it; n = 1 (the default) gives the message whole. A message over ${PAGE.toLocaleString('en-US')} characters comes in pages; offset and limit (characters) read any part of it, and are not needed for a shorter one. A message's images come back with it.${runs ? ' zoom("<run id>") gives a subagent\'s whole chat so far, in the same pages.' : ''}${peers ? ' With bot: "<name>", zoom into another OptChat profile\'s memory tree on this machine instead; the bots tool lists them.' : ''}`,
+    { name: 'zoom', label: 'Zoom memory', description: `Open the line id+n of the view into the two lines of n/2 under it; n = 1 (the default) gives the message whole. A message over ${PAGE.toLocaleString('en-US')} characters comes in pages; offset and limit (characters) read any part of it, and are not needed for a shorter one. A message's images come back with it.${runs ? ' zoom("<run id>") gives a subagent\'s whole chat so far, in the same pages.' : ''}${peers ? ' With kb: "<name>", zoom into another OptChat profile\'s memory tree on this machine instead; the bots tool lists them.' : ''}`,
       parameters: zoomParameters,
-      async execute(_id: string, { id, n = 1, offset, limit, bot }: Static<typeof zoomParameters>) {
+      async execute(_id: string, { id, n = 1, offset, limit, kb }: Static<typeof zoomParameters>) {
         if (typeof id === 'string') {
           const transcript = runs?.(id);
           if (transcript !== undefined) return result(runPage(transcript, offset, limit));
           // A model may quote a message id; eight digits can be a run id (Pi's are eight hex digits), so those never open a message.
           if (!/^\d+$/.test(id) || (runs && id.length === 8)) throw new Error(runs ? `No run ${id}.` : `No message ${id}.`);
         }
-        const m = await (bot ? peer(bot) : Promise.resolve(memory())), text = m.zoom(Number(id), n, offset, limit), page = result(text);
+        const m = await (kb ? peer(kb) : Promise.resolve(memory())), text = m.zoom(Number(id), n, offset, limit), page = result(text);
         // A message's images come back with its text, as read returns a PNG; summaries stay text.
         return n === 1 ? { ...page, content: [...page.content, ...await loadImages(m.store, text)] } : page;
       } },
     { name: 'date', label: 'Memory date', description: 'The date and time of message id.',
       parameters: dateParameters,
-      async execute(_id: string, args: { id: number; bot?: string }) { const m = args.bot ? await peer(args.bot) : memory(); return result(m.date(args.id)); } },
-    ...(peers ? [{ name: 'bots', label: 'Bot memories', description: 'List the other OptChat profiles\' memory trees on this machine (each is a knowledge base): its messages, last activity and top line. Read its messages with zoom(id, n, { bot: "name" }).',
+      async execute(_id: string, args: { id: number; kb?: string }) { const m = args.kb ? await peer(args.kb) : memory(); return result(m.date(args.id)); } },
+    ...(peers ? [{ name: 'bots', label: 'Bot memories', description: 'List the other OptChat profiles\' memory trees on this machine (each is a knowledge base): its messages, last activity and top line. Read its messages with zoom(id, n, { kb: "name" }).',
       parameters: Type.Object({}),
       async execute() {
         const lines: string[] = [];
@@ -80,9 +80,9 @@ export function memoryTools(memory: () => Memory, runs?: (id: string) => string 
         }
         return result(lines.join('\n') || 'No other OptChat profiles on this machine.');
       } }] : []),
-    ...(peers?.note ? [{ name: 'note', label: 'Note to a bot memory', description: 'Append one message to another OptChat profile\'s memory tree on this machine, as a knowledge-base entry (an imported-history note whose origin names this bot; its tree shows it as "[IMP <day>] note"). The bots tool lists the profiles. Writes are refused while that profile\'s own Pi is running, so aim at a dedicated knowledge-base profile (say "shared") that no bot owns.',
-      parameters: Type.Object({ bot: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) }),
-      async execute(_id: string, args: { bot: string; text: string }) { return result(await peers.note!(args.bot, args.text)); } }] : []),
+    ...(peers?.note ? [{ name: 'note', label: 'Note to a knowledge base', description: 'Append one message to another OptChat profile\'s memory tree on this machine, as a knowledge-base entry (an imported-history note whose origin names this bot; its tree shows it as "[IMP <day>] note"). The bots tool lists the profiles. Writes are refused while that profile\'s own Pi is running, so aim at a dedicated knowledge-base profile (say "shared") that no bot owns.',
+      parameters: Type.Object({ kb: Type.String({ minLength: 1 }), text: Type.String({ minLength: 1 }) }),
+      async execute(_id: string, args: { kb: string; text: string }) { return result(await peers.note!(args.kb, args.text)); } }] : []),
   ] as const;
 }
 
