@@ -71,6 +71,8 @@ const brand = version ? `OptChat v${version}` : 'OptChat';
 
 export default function optchat(pi: ExtensionAPI) {
   let active: Active | undefined;
+  /** Captured from the first session_start: the ModelRegistry for compaction in note(). */
+  let modelRegistry: import('@earendil-works/pi-coding-agent').ModelRegistry | undefined;
   let remote: Awaited<ReturnType<typeof openConnectedWindow>> | undefined;
   /** `pi -p` on a profile another Pi owns: the prompt goes to a subagent in that Pi (--optchat-connect). */
   let joined: Awaited<ReturnType<typeof joinHeadless>> | undefined;
@@ -436,6 +438,7 @@ export default function optchat(pi: ExtensionAPI) {
     }
   };
   pi.on('session_start', async (event, ctx) => {
+    if (!modelRegistry) modelRegistry = ctx.modelRegistry;
     stopping = false;
     const entries = ctx.sessionManager.getEntries(), boundName = boundProfile(entries);
     // A session with conversation in it belongs to its profile. One that is only bound (a fresh `/optchat profile` session) may still pick another.
@@ -697,7 +700,7 @@ export default function optchat(pi: ExtensionAPI) {
   registerConnectedRenderer(pi);
   registerReportRenderer(pi);
   const memory = () => rpcWindow?.memory() ?? required().memory;
-  const peers = peerMemories(() => active?.name);
+  const peers = peerMemories(() => active?.name, 60_000, config => modelRegistry ? createCompressor(modelRegistry, () => config.compactor, { limits: active?.dir }) : undefined);
   const [zoom, date, , note] = memoryTools(memory, id => rpcWindow ? rpcWindow.transcript(id) : required().children.transcript(id), peers);
   pi.registerTool(zoom); pi.registerTool(date); pi.registerTool({ ...botsTool(memory, peers), defaultActive: true });
   if (note) pi.registerTool(note);
