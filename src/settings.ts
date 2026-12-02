@@ -1,5 +1,5 @@
 import { ACCEPTED_BYTES } from './core/compactor.ts';
-import { NODE } from './core/memory.ts';
+import { NODE, VIEW } from './core/memory.ts';
 
 /** Per-profile choices where OptChat departs from Victor's recipe. Each default is the recipe's behaviour unless noted. */
 export const SETTINGS = {
@@ -30,6 +30,12 @@ export const SETTINGS = {
   lazyT3Tools: { kind: 'toggle', label: 'Lazy t3 tools', default: true,
     description: 'On: on completions-API models from nvidia, groq or openrouter, the t3 bridge\'s mcp__t3-code__* schemas stay deferred too, and the model discovers them with tool_search (~17K fewer input tokens per request). Off: the bridge eager-loads all schemas, as upstream does for completions models.',
     applies: 'Applies at the next model switch or session start.' },
+  livePriority: { kind: 'toggle', label: 'Live priority', default: true,
+    description: 'On: while a live turn runs, backlog summaries (the compactor) hold off, so the chat keeps the provider\'s rate limits. Off: summaries build at full speed even mid-turn, as before.',
+    applies: 'Applies from the next turn.' },
+  viewBudget: { kind: 'number', label: 'Memory view budget', default: VIEW, min: 24_000, max: 256_000, unit: 'bytes',
+    description: 'How much text the memory view (the <chat> block) may hold before summaries merge further. The default is the full recipe budget; smaller is cheaper per turn but keeps less history in sight (zoom still reaches everything).',
+    applies: 'Applies from the next turn.' },
   refreshAt: { kind: 'percent', label: 'Turn refresh threshold', default: 0.3, min: 0, max: 0.9,
     description: 'When a turn fills this share of the context window, it moves into memory and continues in a fresh window. 0%: off (Victor\'s recipe). OPTCHAT_REFRESH_AT overrides it.',
     applies: 'Applies from the next call and to new or resumed subagents.' },

@@ -198,7 +198,11 @@ export default function optchat(pi: ExtensionAPI) {
   pi.on('session_tree', (_event, ctx) => dropDeferredBridgeTools(ctx.model));
   // The bridge also reconciles in its own before_agent_start, the last re-add before the request.
   // Our package loads after the CLI bridge extension, so this handler fires after that reconcile.
-  pi.on('before_agent_start', (_event, ctx) => dropDeferredBridgeTools(ctx.model));
+  pi.on('before_agent_start', (_event, ctx) => {
+    // A live run is starting: backlog summaries hold off until it settles, and the run no longer waits for them (#live-priority).
+    active?.memory.setLive(true);
+    dropDeferredBridgeTools(ctx.model);
+  });
   // t3 drives this session over RPC but (0.1.12) cannot push a mid-thread picker switch into the
   // live Pi process, so follow the thread's row in t3's state DB and switch here when it changes.
   // Started from restoreMain so only a profile-owning session follows; joined windows and one-shot
@@ -366,7 +370,7 @@ export default function optchat(pi: ExtensionAPI) {
       if (!Array.isArray(saved) || !saved.every(isPendingReport)) throw new Error('Invalid pending report journal.');
       const memory = await Memory.open(memoryDirectory(dir), createCompressor(ctx.modelRegistry, () => config.compactor, { onUsage: message => {
         usage.compression(message, 'compactor', sessionId);
-      }, limits: dir, accepted: () => config.summaryAcceptBytes }), { warn: warning => ctx.ui.notify(warning, 'error'), jobs: config.jobs });
+      }, limits: dir, accepted: () => config.summaryAcceptBytes }), { warn: warning => ctx.ui.notify(warning, 'error'), jobs: config.jobs, livePriority: config.livePriority, budget: config.viewBudget });
       openingMemory = memory;
       const inbox = new Inbox(dir);
       const recovered = pendingImport(dir) ? 0 : inbox.recover(memory);
@@ -677,6 +681,7 @@ export default function optchat(pi: ExtensionAPI) {
   });
   pi.on('agent_settled', async (_event, ctx) => {
     collectUsage(ctx);
+    if (active) active.memory.setLive(false); // The run is done: backlog summaries may build again.
     try { flush(); active?.inbox.dropReturned(); } catch (error) { fault = errorText(error); ctx.ui.notify(fault, 'error'); }
     // A report steered into this run that never reached it (Esc or a dequeue cleared Pi's queue) is sent again, now as its own turn.
     if (active && !fault && !stopping) for (const r of reports) if (r.steered && !r.batch) sendReport(r);

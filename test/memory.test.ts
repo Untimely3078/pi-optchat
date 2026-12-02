@@ -984,3 +984,35 @@ test('placeView puts the view at its anchored request, else at the newest one, a
   assert.ok(text(kept.messages[1]).includes('VIEW') && !text(kept.messages[2]).includes('VIEW'));
   assert.equal(placeView([user('three', 3)], 'VIEW', 2).anchor, 3, 'an anchor compacted away moves to the newest request');
 });
+
+test('live priority: a run waits only for its own messages, and backlog builds pause until it settles', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optchat-live-'));
+  const calls: { input: Compression; release: () => void }[] = [];
+  let failed = false;
+  let seen = false;
+  const memory = new Memory(dir, input => {
+    if (input.part.i === 0 && !failed) { failed = true; return Promise.reject(new Error('rate limited')); }
+    // The live message's build waits for the test; everything after the backlog resumes (its retry, then the merge) resolves at
+    // once, or a build queued after the release loop below would hold the tree's settle forever.
+    const live = input.part.i === 1 && input.part.l === 0 && !seen;
+    return new Promise(resolve => { calls.push({ input, release: () => resolve('s'.repeat(300)) }); if (!live) resolve('s'.repeat(300)); seen = seen || live; });
+  }, () => {}, 128000, 8, 500);
+  try {
+    memory.append('user', `backlog ${'.'.repeat(600)}`);
+    await new Promise(resolve => setTimeout(resolve, 20)); // the backlog build fails; its retry waits 500ms
+    assert.equal(memory.pending, 1);
+    memory.setLive(true);
+    memory.append('user', `live ${'.'.repeat(600)}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Only the live message's node starts; the backlog retry holds off while the run is live.
+    assert.deepEqual(calls.map(c => c.input.part.i), [1]);
+    calls[0].release();
+    await memory.settle(AbortSignal.timeout(5000)); // the turn settles without waiting for the backlog line
+    memory.setLive(false);
+    await new Promise(resolve => setTimeout(resolve, 600)); // past the retry deadline
+    assert.deepEqual(calls.filter(c => c.input.part.l === 0).map(c => c.input.part.i), [1, 0]); // the backlog resumes after the run
+    calls.forEach(c => c.release());
+    await memory.settle(AbortSignal.timeout(5000), 'tree');
+    assert.equal(memory.pending, 0);
+  } finally { calls.forEach(c => c.release()); await memory.close(); removeDir(dir); }
+});

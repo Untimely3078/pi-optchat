@@ -163,11 +163,30 @@ export class Memory {
   get saveError() { return this.failed; }
   lastError?: string;
 
+  /** A live run is asking the model: backlog summaries hold off, so the chat keeps the rate limits (#live-priority). */
+  private live = false;
+  /** The first message that is not backlog: set when the live gate turns on, before the run's own inputs are logged. */
+  private liveFrom = 0;
+  /** Whether the live gate applies; the `livePriority` setting turns it off. */
+  private readonly livePriority: boolean;
+  /** Called when a run starts (`before_agent_start`) and again when it settles. While live, `pump` starts only the run's own
+   * message nodes, so its `settle('turn')` waits for nothing older: the view renders unbuilt backlog as placeholders instead,
+   * as it does for a stall. Builds already running finish; merges and old nodes wait for `setLive(false)`. */
+  setLive(on: boolean) {
+    if (!this.livePriority || this.live === on) return;
+    this.live = on;
+    if (on) this.liveFrom = this.root.length; else this.schedule();
+  }
+  private prioritized(part: Part) {
+    return !this.live || (part.l === 0 && part.i >= this.liveFrom);
+  }
+
   /** `saved` is what `store.load()` gave (see `openMemory`). `jobs`: summaries built at once, and how many unbuilt lines a new
    * message's node waits behind. Pi's chat and imports pass the "Summaries at once" setting. */
   constructor({ store, saved }: { store: Store; saved: Saved }, private readonly compress: Compressor,
     private readonly warn: (s: string) => void = console.error,
-    readonly budget = VIEW, private readonly jobs = 8, private readonly retryMs = 10_000) {
+    readonly budget = VIEW, private readonly jobs = 8, private readonly retryMs = 10_000, livePriority = true) {
+    this.livePriority = livePriority;
     this.chat = new Sawtooth(budget, budget / 2, part => this.node(part));
     this.compaction = new Sawtooth(budget / 4, budget / 8, part => this.node(part));
     this.store = store;
@@ -339,10 +358,11 @@ export class Memory {
     // in the order of the context they end at, a merge first at a tie, as Unii's do (#194): messages first left the merges waiting
     // through a backlog, so the views ran over budget and changed at every node built, and compactions read about 60% from the cache.
     const ready: Part[] = [];
-    for (const i of this.unbuilt) { if (ready.length === this.jobs) break; ready.push({ l: 0, i }); }
+    for (const i of this.unbuilt) { if (ready.length === this.jobs) break; if (this.prioritized({ l: 0, i })) ready.push({ l: 0, i }); }
     const at = (part: Part) => part.l ? end(part) : part.i;
-    for (const part of [...ready, ...this.merges.values()].sort((a, b) => at(a) - at(b) || b.l - a.l)) {
-      if (this.busy.size >= this.jobs) return;
+    for (const part of [...ready, ...this.merges.values()].filter(part => this.prioritized(part)).sort((a, b) => at(a) - at(b) || b.l - a.l)) {
+      // A live run's own node starts even when every worker is on backlog: one extra parallel call buys the chat its latency.
+      if (this.busy.size >= this.jobs && !(this.live && this.prioritized(part))) return;
       run(part);
     }
     // A later failure can have a later deadline than the timer installed by the first.
@@ -407,14 +427,16 @@ export class Memory {
     if (!this.node(parent) && this.node({ l, i: i % 2 ? i - 1 : i + 1 })) this.merges.set(key(parent), parent);
   }
   /** A 'turn' waits until every part of the view is built, or until everything pending has failed: it then goes on with placeholders
-   * for the missing lines, `lastError` says why, and the failed nodes are still retried in the background. 'tree' waits for every
-   * node, through failures. As in the recipe, the view may run over budget until pending merges land.
+   * for the missing lines, `lastError` says why, and the failed nodes are still retried in the background. While live, only the
+   * run's own messages (from `liveFrom` on) are waited for: backlog lines go out as placeholders, so a live turn never queues
+   * behind the backlog (#live-priority). 'tree' waits for every node, through failures. As in the recipe, the view may run over
+   * budget until pending merges land.
    * 'ahead' (imports) waits until a new message's node would start at once. Due merges count too: messages go first, so a steady
    * stream of them would otherwise take every worker and the views could never merge. */
   async settle(signal?: AbortSignal, until: 'turn' | 'tree' | 'ahead' = 'turn'): Promise<void> {
     const done = () => until === 'tree' ? this.ready && this.busy.size === 0 && this.tree.size === this.expectedNodes()
       : until === 'ahead' ? this.unbuilt.size + this.merges.size < this.jobs
-      : this.ready || this.stalled;
+      : (this.live ? this.chat.parts.every(p => end(p) <= this.liveFrom || !!this.node(p)) : this.ready) || this.stalled;
     if (done()) return;
     if (this.stopped || signal?.aborted) throw new Error('Memory wait cancelled.');
     await new Promise<void>((resolve, reject) => {
@@ -489,9 +511,10 @@ export class Memory {
   }
 }
 
-/** `jobs`: summaries built at once (8). `retryMs`: how long a failed summary waits before it is tried again. */
-export interface MemoryOptions { warn?: (s: string) => void; budget?: number; jobs?: number; retryMs?: number }
+/** `jobs`: summaries built at once (8). `retryMs`: how long a failed summary waits before it is tried again.
+ * `livePriority`: backlog summaries hold off while a live turn runs (on). */
+export interface MemoryOptions { warn?: (s: string) => void; budget?: number; jobs?: number; retryMs?: number; livePriority?: boolean }
 /** Loads a store and opens its memory. */
-export async function openMemory(store: Store, compress: Compressor, { warn, budget, jobs, retryMs }: MemoryOptions = {}) {
-  return new Memory({ store, saved: await store.load() }, compress, warn, budget, jobs, retryMs);
+export async function openMemory(store: Store, compress: Compressor, { warn, budget, jobs, retryMs, livePriority }: MemoryOptions = {}) {
+  return new Memory({ store, saved: await store.load() }, compress, warn, budget, jobs, retryMs, livePriority);
 }

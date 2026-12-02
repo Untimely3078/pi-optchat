@@ -491,9 +491,8 @@ async function waitForSummaries(failure: string | undefined, shown: (working: (s
         const stream = createAssistantMessageEventStream();
         if (compression && failure) {
           reply.stopReason = 'error'; reply.errorMessage = failure;
-          // Fail only once the turn is waiting, so the message has to change while it is shown.
-          const fail = () => working.at(-1) === 'Waiting for OptChat summaries…' ? (stream.push({ type: 'error', reason: 'error', error: reply }), stream.end()) : options?.signal?.aborted || setTimeout(fail, 10);
-          fail();
+          // Fails at once: a live turn no longer waits for summaries, so there is no waiting message to fail under.
+          queueMicrotask(() => { stream.push({ type: 'error', reason: 'error', error: reply }); stream.end(); });
         } else if (compression) {
           reply.stopReason = 'aborted'; reply.errorMessage = 'closed';
           options?.signal?.addEventListener('abort', () => { stream.push({ type: 'error', reason: 'aborted', error: reply }); stream.end(); }, { once: true });
@@ -524,17 +523,17 @@ async function waitForSummaries(failure: string | undefined, shown: (working: (s
   }
 }
 
-test('an aborted wait for summaries clears the working message', async () => {
-  const { seen, working } = await waitForSummaries(undefined, w => w.includes('Waiting for OptChat summaries…'));
-  assert.deepEqual(seen, ['Waiting for OptChat summaries…'], 'the second turn waits for summaries');
-  assert.equal(working.at(-1), undefined, 'the message is cleared although the wait threw');
-  assert.equal(working.length, 2);
+test('a live turn goes on at once while the compactor is broken, with placeholders, and clears its working message', async () => {
+  const { seen, working, asked } = await waitForSummaries(undefined, w => w.length > 0);
+  assert.equal(seen[0], 'Waiting for OptChat summaries…', 'the wait message shows');
+  assert.equal(working.at(-1), undefined, 'the message is cleared at once: a live turn does not wait for the backlog');
+  assert.equal(asked.length, 2, 'the second turn was asked');
+  assert.match(asked.at(-1)!, /not summarized yet: zoom it\)[\s\S]*Second question\./);
 });
 
-test('a failing summarizer says why the turn is waiting, then the turn goes on without the missing summary', async () => {
-  const { seen, asked } = await waitForSummaries('No API key for anthropic', (_, asked) => asked.length > 1);
-  assert.deepEqual(seen.slice(0, 2), ['Waiting for OptChat summaries…', 'Waiting for OptChat summaries… failing: No API key for anthropic (see /optchat model)']);
-  assert.equal(seen.at(-1), undefined, 'the message is cleared once the wait gives up');
+test('a broken compactor never blocks a live turn: its failure is noted and the turn goes on with placeholders', async () => {
+  const { working, asked } = await waitForSummaries('No API key for anthropic', (_, asked) => asked.length > 1);
+  assert.equal(working.at(-1), undefined, 'the wait message is cleared');
   assert.match(asked.at(-1)!, /not summarized yet: zoom it\)[\s\S]*Second question\./);
 });
 
