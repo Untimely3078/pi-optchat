@@ -698,8 +698,9 @@ export default function optchat(pi: ExtensionAPI) {
   registerReportRenderer(pi);
   const memory = () => rpcWindow?.memory() ?? required().memory;
   const peers = peerMemories(() => active?.name);
-  const [zoom, date] = memoryTools(memory, id => rpcWindow ? rpcWindow.transcript(id) : required().children.transcript(id), peers);
+  const [zoom, date, , note] = memoryTools(memory, id => rpcWindow ? rpcWindow.transcript(id) : required().children.transcript(id), peers);
   pi.registerTool(zoom); pi.registerTool(date); pi.registerTool({ ...botsTool(memory, peers), defaultActive: true });
+  if (note) pi.registerTool(note);
   pi.registerTool({ ...searchTool(memory), defaultActive: false });
   // The tool and its prompt line change together, once per toggle, so the cached prefix is otherwise stable.
   const syncSearch = ({ memorySearch }: ProfileConfig) => {
