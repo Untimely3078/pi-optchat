@@ -90,23 +90,3 @@ export const searchTool = (memory: () => Memory) => ({ name: 'search', label: 'S
   description: `Find the original messages that contain text (plain text, any case), newest first, ${SEARCH_PAGE} at a time; before: id continues with older ones. zoom(id, 1) gives a hit whole.`,
   parameters: Type.Object({ text: Type.String({ minLength: 1 }), before: Type.Optional(Type.Integer({ minimum: 0 })) }),
   async execute(_id: string, args: { text: string; before?: number }) { return result(searchPage(memory(), args.text, args.before)); } });
-
-/** The profile's full <chat> view in one call: every line with its summary text, as the model sees it in its system prompt.
- * Without bot: this profile. With bot: another profile's view on this machine (read-only, via peers). */
-export function viewTool(memory: () => Memory, peers?: Peers) {
-  const peer = async (bot: string): Promise<Memory> => {
-    const opened = await peers?.open(bot);
-    if (!opened) throw new Error(`No such bot memory "${bot}". Available: ${peers?.names().join(', ') || 'none'}.`);
-    return opened;
-  };
-  return { name: 'view', label: 'Full tree view',
-    description: `Render a profile's full <chat> view: every line with its summary, as the model sees it in its system prompt. Without bot: this profile. With bot: "<name>": another OptChat profile's view on this machine.`,
-    parameters: Type.Object({ bot: Type.Optional(Type.String({ minLength: 1 })) }),
-    async execute(_id: string, args: { bot?: string }) {
-      const m = args.bot ? await peer(args.bot) : memory();
-      const view = m.render();
-      const count = m.root.length;
-      return result(`${count} messages, ${m.view.length} view line(s)\n${view}`);
-    },
-  };
-}

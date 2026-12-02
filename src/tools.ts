@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Entry, Memory } from './core/memory.ts';
 import type { Peers } from './core/tools.ts';
-import { memoryTools as tools, viewTool as coreViewTool } from './core/tools.ts';
+import { memoryTools as tools } from './core/tools.ts';
 import { runTranscript } from './transcript.ts';
 import { readMemory } from './memory.ts';
 import { storeFor } from './store.ts';
@@ -49,5 +49,4 @@ export const peerMemories = (self: () => string | undefined, ttl = 60_000): Peer
   };
 };
 export const botsTool = (memory: () => Memory, peers: Peers) => tools(memory, undefined, peers).find(t => t.name === 'bots')!;
-export const viewTool = (memory: () => Memory, peers?: Peers) => coreViewTool(memory, peers);
 
