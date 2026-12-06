@@ -88,6 +88,8 @@ A message not summarized yet shows as "(not summarized yet: zoom it)".
 
 Navigating: zoom(id, n) opens line id+n into the two lines of n/2
 messages it was made from; zoom(id, 1) gives message id in full.
+Any other range, such as zoom(id, 4) over four messages no line
+covers, reads as the view's lines for them.
 date(id) gives the date and time of message id. You can zoom out too:
 zoom(id, n) opens any summarized block with n a power of 2 and id a
 multiple of n, so from a message you can open the summaries above it.
