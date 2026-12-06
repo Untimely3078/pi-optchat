@@ -2,6 +2,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionUIContext } from '@earendil-works/pi-coding-agent';
 import optchat from '../src/index.ts';
@@ -860,4 +861,38 @@ test('a report for a window that is writing its handoff goes to the main chat, n
     await until(() => owner.sent.some(s => s.last.startsWith(`[${late.id}] Reply:`)));
     assert.match(owner.sent.find(s => s.last.startsWith(`[${late.id}] Reply:`))!.last, /which has ended/, 'an ordinary report, saying whose it was');
   } finally { releaseChild(); releaseHandoff(); await window.close(); await owner.close(); }
+});
+
+/** t3's state DB, as t3 exports it: one row per thread, and OptChat reads only the title. */
+function t3Db(rows: readonly { thread: string; title: string }[]) {
+  const dir = mkdtempSync(join(root, 't3-')), file = join(dir, 'statev2.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, title TEXT, payload_json TEXT)');
+  for (const row of rows) db.prepare('INSERT INTO orchestration_v2_projection_threads (thread_id, title) VALUES (?, ?)').run(row.thread, row.title);
+  db.close();
+  return file;
+}
+const withT3 = async (thread: string, rows: readonly { thread: string; title: string }[], run: () => Promise<void>) => {
+  const thread0 = process.env.T3CODE_THREAD_ID, db0 = process.env.OPTCHAT_T3_STATE_DB;
+  process.env.T3CODE_THREAD_ID = thread;
+  process.env.OPTCHAT_T3_STATE_DB = t3Db(rows);
+  try { await run(); } finally {
+    if (thread0 === undefined) delete process.env.T3CODE_THREAD_ID; else process.env.T3CODE_THREAD_ID = thread0;
+    if (db0 === undefined) delete process.env.OPTCHAT_T3_STATE_DB; else process.env.OPTCHAT_T3_STATE_DB = db0;
+  }
+};
+
+test('under t3 only the "<profile> main (owner)" thread owns the profile: a free profile opens as a window in any other thread', async () => {
+  const name = profile(), rows = [{ thread: 'th-owner', title: `${name} main (owner)` }, { thread: 'th-scratch', title: 'a scratch thread' }];
+  await withT3('th-scratch', rows, async () => {
+    const scratch = await rpc(name);
+    try {
+      assert.deepEqual({ ...scratch.role(), id: undefined }, { role: 'window', profile: name, id: undefined, connected: false, completed: false }, 'not the owner, even though the profile is free');
+      assert.ok(!existsSync(join(profilePath(name), 'lock.sock')), 'the profile stays free for its owner thread');
+    } finally { await scratch.close(); }
+  });
+  await withT3('th-owner', rows, async () => {
+    const owner = await rpc(name);
+    try { assert.deepEqual(owner.role(), { role: 'owner', profile: name }); } finally { await owner.close(); }
+  });
 });

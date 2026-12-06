@@ -41,7 +41,7 @@ import { createHandoffSummarizer } from './handoff.ts';
 import { mainTitle, TabTitle } from './title.ts';
 import { showModelPicker, showSettings } from './settings-page.ts';
 import { showMenu } from './menu.ts';
-import { startT3ModelFollow } from './t3-model.ts';
+import { startT3ModelFollow, t3ThreadTitle } from './t3-model.ts';
 
 const binding = 'optchat.profile';
 /** The profile a session is bound to; the latest binding wins. */
@@ -427,10 +427,20 @@ export default function optchat(pi: ExtensionAPI) {
     const old = rpcWindow; rpcWindow = undefined; await old?.close();
     rpcWindow = await openRemoteWindow(pi, ctx, name, options); fault = undefined;
   };
+  /** Whether this RPC session may own `name`. t3 gives a profile one owner thread, titled "<profile> main (owner)"; its
+   * other threads (a scratch thread, a second thread on the project) run as connected windows instead, so whichever thread
+   * happens to open a free profile first can't become the bot's main chat. A title t3 doesn't give us keeps the old
+   * first-come behaviour, as does a host other than t3. */
+  const mayOwn = async (name: string, ctx: ExtensionContext) => {
+    if (ctx.mode !== 'rpc') return true;
+    const title = await t3ThreadTitle();
+    return title === undefined || title.trim().toLowerCase() === `${name} main (owner)`.toLowerCase();
+  };
   /** Opens `name` here, or joins it where --optchat-connect says to; a busy profile it may not join throws ProfileBusyError. */
   const openOrJoin = async (name: string, ctx: ExtensionContext) => {
     const connect = connectFor(ctx);
     if (connect === 'join') return joinBusy(name, ctx, { requireOwner: true });
+    if (connect === 'auto' && !await mayOwn(name, ctx)) return joinBusy(name, ctx);
     try { await openProfile(name, ctx); }
     catch (error) {
       if (error instanceof ProfileBusyError && connect === 'auto') return joinBusy(name, ctx);

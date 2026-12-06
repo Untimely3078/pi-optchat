@@ -34,6 +34,31 @@ const readThreadModel = (db: DatabaseSync, threadId: string): T3ModelChoice | un
 const sameChoice = (a: T3ModelChoice | undefined, b: T3ModelChoice | undefined): boolean =>
   a !== undefined && b !== undefined && a.provider === b.provider && a.modelId === b.modelId && a.thinking === b.thinking;
 
+/** t3's state DB and the thread it gave this process, when t3 drives it (T3CODE_THREAD_ID); undefined in a plain Pi. */
+function t3Thread(): { db: string; thread: string } | undefined {
+  const thread = process.env.T3CODE_THREAD_ID;
+  if (!thread) return undefined;
+  const db = process.env.OPTCHAT_T3_STATE_DB
+    || (process.env.T3CODE_HOME ? join(process.env.T3CODE_HOME, 'userdata', 'statev2.sqlite') : join(homedir(), '.t3', 'userdata', 'statev2.sqlite'));
+  return { db, thread };
+}
+
+/** The title of the t3 thread this process runs in, read from t3's state DB. Undefined when t3 doesn't drive this
+ * process or the row can't be read (a broken DB, a thread t3 has since deleted), so callers keep their old behaviour.
+ * Read only, and only when asked: a session start costs one small query, nothing is polled. */
+export async function t3ThreadTitle(): Promise<string | undefined> {
+  const where = t3Thread();
+  if (!where) return undefined;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(where.db, { readOnly: true });
+    try {
+      const row = db.prepare('SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ?').get(where.thread) as { title?: unknown } | undefined;
+      return typeof row?.title === 'string' ? row.title : undefined;
+    } finally { db.close(); }
+  } catch { return undefined; }
+}
+
 export interface T3ModelFollow {
   /** True while t3's thread row names an explicit model for this session, so a profile's saved "main" must not override it. */
   followsT3: () => boolean;
@@ -46,10 +71,9 @@ export interface T3ModelFollow {
  * changed explicit model to `apply`; "default" (inherit) ends the follow, letting saved "main" back in.
  * Every failure disables the follow for this process rather than disturbing the session. */
 export function startT3ModelFollow(apply: (choice: T3ModelChoice) => Promise<boolean>): T3ModelFollow {
-  const threadId = process.env.T3CODE_THREAD_ID;
-  if (!threadId) return { followsT3: () => false };
-  const dbPath = process.env.OPTCHAT_T3_STATE_DB
-    || (process.env.T3CODE_HOME ? join(process.env.T3CODE_HOME, 'userdata', 'statev2.sqlite') : join(homedir(), '.t3', 'userdata', 'statev2.sqlite'));
+  const where = t3Thread();
+  if (!where) return { followsT3: () => false };
+  const threadId = where.thread, dbPath = where.db;
   let db: DatabaseSync | null | undefined; // null once broken: a lost DB must never retry-spam a live session
   let seen: T3ModelChoice | undefined;
   let applied: T3ModelChoice | undefined;
