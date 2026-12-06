@@ -452,10 +452,13 @@ export class Memory {
     return count;
   }
   /** n = 1 gives the message whole, or, when it is longer than `limit` or `offset` is given, the page of up to `limit` characters from `offset`.
-   * Paging a message that fits in one page is allowed, but the page says so. */
+   * Paging a message that fits in one page is allowed, but the page says so. n > 1 opens one summarized block into its two
+   * halves when the block is a node; any other range reads as the whole lines that tile it, so alignment alone never fails a zoom. */
   zoom(id: number, n: number, offset?: number, limit?: number) {
-    if (!Number.isSafeInteger(id) || id < 0 || !Number.isSafeInteger(n) || n < 1 || !Number.isInteger(Math.log2(n)) || id % n || id + n > this.root.length)
-      throw new Error(`No line ${id}+${n}: n is a power of 2, id a multiple of n. The tree's roots: ${this.roots() || 'none, the chat is empty'}.`);
+    if (!Number.isSafeInteger(id) || id < 0 || !Number.isSafeInteger(n) || n < 1)
+      throw new Error(`No line ${id}+${n}: id and n must be whole numbers, n at least 1.`);
+    if (id + n > this.root.length)
+      throw new Error(`No line ${id}+${n}: it runs past this chat's ${this.root.length} messages. The tree's roots: ${this.roots() || 'none, the chat is empty'}.`);
     if (n === 1) {
       const line = head(this.root[id]), text = this.text(id), page = Math.min(limit ?? PAGE, PAGE);
       if (!Number.isSafeInteger(page) || page < 1) throw new Error('limit must be a positive integer.');
@@ -471,13 +474,25 @@ export class Memory {
       return `${id}+1|${line}: ${text.slice(from, to)}\n[showing characters ${from}-${to} of ${text.length}${to < text.length ? `; next page: offset ${to}` : ''}]${hint}`;
     }
     if (offset !== undefined) throw new Error('offset and limit page one message: use them with n = 1.');
-    const l = Math.log2(n) - 1, i = 2 * id / n;
+    const l = Math.log2(n) - 1;
+    // A range that is no single block (n not a power of 2, or id no multiple of n) reads as the whole lines that tile it: a zoom
+    // that only wanted the messages 905 to 908 had no answer at all before, since 905+4 is no node (#NPO2).
+    const parts = Number.isInteger(l) && !(id % n) ? [0, 1].map(at => ({ l, i: 2 * id / n + at })) : this.cover(id, n);
     // A half not built yet answers with its build state and a raw excerpt instead of the view's bare
     // "(not summarized yet)", which made models re-zoom unbuilt nodes until aborted (#NVL).
-    return [0, 1].map(offset => {
-      const part = { l, i: i + offset };
-      return `${start(part)}+${2 ** l}|${flat(this.zoomLine(part))}`;
-    }).join('\n');
+    return parts.map(part => `${start(part)}+${2 ** part.l}|${flat(this.zoomLine(part))}`).join('\n');
+  }
+  /** The largest whole lines tiling messages `id` up to `id + n`, oldest first: at most two per power of two, as the view's own
+   * lines, so a range that is no node still reads as one zoom. */
+  private cover(id: number, n: number) {
+    const parts: Part[] = [];
+    for (let at = id, left = n; left > 0;) {
+      let size = 1;
+      while (size * 2 <= left && !(at % (size * 2))) size *= 2;
+      parts.push({ l: Math.log2(size), i: at / size });
+      at += size; left -= size;
+    }
+    return parts;
   }
   /** The largest whole lines covering the chat, oldest first: one per power of two in the message count. */
   private roots() {

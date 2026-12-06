@@ -49,7 +49,7 @@ export function memoryTools(memory: () => Memory, runs?: (id: string) => string 
     return opened;
   };
   return [
-    { name: 'zoom', label: 'Zoom memory', description: `Open the line id+n of the view into the two lines of n/2 under it; n = 1 (the default) gives the message whole. A message over ${PAGE.toLocaleString('en-US')} characters comes in pages; offset and limit (characters) read any part of it, and are not needed for a shorter one. A message's images come back with it.${runs ? ' zoom("<run id>") gives a subagent\'s whole chat so far, in the same pages.' : ''}${peers ? ' With kb: "<name>", zoom into another OptChat profile\'s memory tree on this machine instead; the bots tool lists them.' : ''}`,
+    { name: 'zoom', label: 'Zoom memory', description: `Open the line id+n of the view into the two lines of n/2 under it; n = 1 (the default) gives the message whole, and any other range reads as the view's lines that cover it. A message over ${PAGE.toLocaleString('en-US')} characters comes in pages; offset and limit (characters) read any part of it, and are not needed for a shorter one. A message's images come back with it.${runs ? ' zoom("<run id>") gives a subagent\'s whole chat so far, in the same pages.' : ''}${peers ? ' With kb: "<name>", zoom into another OptChat profile\'s memory tree on this machine instead; the bots tool lists them.' : ''}`,
       parameters: zoomParameters,
       async execute(_id: string, { id, n = 1, offset, limit, kb }: Static<typeof zoomParameters>) {
         if (typeof id === 'string') {

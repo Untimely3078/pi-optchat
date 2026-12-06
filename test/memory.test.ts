@@ -46,7 +46,30 @@ test('tree covers all history, fits incrementally, and exact originals survive r
     await memory.settle(AbortSignal.timeout(5000), 'tree');
     assert.deepEqual(memory.root.slice(0, 48).map(e => memory.text(e.i)), originals);
     assert.match(memory.zoom(17, 1), /valuable detail/);
-    assert.throws(() => memory.zoom(3, 4), /No line/);
+    assert.throws(() => memory.zoom(47, 4), /No line 47\+4: it runs past this chat's 49 messages/);
+  } finally { await memory.close(); removeDir(dir); }
+});
+
+test('a zoom over a range that is no line reads as the lines that cover it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optchat-test-'));
+  const memory = new Memory(dir, async input => input.source.slice(0, 40), () => {});
+  try {
+    for (let i = 0; i < 16; i++) memory.append('user', `message ${i}`);
+    await memory.settle(AbortSignal.timeout(5000), 'tree');
+    const lines = (id: number, n: number) => memory.zoom(id, n).split('\n').map(line => line.split('|')[0]);
+    // 1+4 is no node (1 is no multiple of 4): the largest whole lines tiling 1..4, oldest first.
+    assert.deepEqual(lines(1, 4), ['1+1', '2+2', '4+1']);
+    // 12 is no power of two, and 3 is no multiple of it.
+    assert.deepEqual(lines(3, 12), ['3+1', '4+4', '8+4', '12+2', '14+1']);
+    // A line is still opened into its two halves, with the summary's text.
+    assert.deepEqual(lines(0, 8), ['0+4', '4+4']);
+    assert.match(memory.zoom(1, 4).split('\n')[0], /^1\+1\|user: message 1$/);
+    // Every range tiles its messages exactly once, whatever its shape.
+    for (const [id, n] of [[1, 4], [3, 12], [5, 3], [7, 9], [2, 14]]) {
+      const covered = lines(id, n).map(line => { const [at, size] = line.split('+').map(Number); return Array.from({ length: size }, (_, k) => at + k); }).flat();
+      assert.deepEqual(covered, Array.from({ length: n }, (_, k) => id + k));
+    }
+    assert.equal(memory.zoom(0, 1), '0+1|user: message 0');
   } finally { await memory.close(); removeDir(dir); }
 });
 
@@ -62,7 +85,9 @@ test('zoom returns the built half when the other is not summarized yet, and a ba
     // A pending half answers with its build state and a raw excerpt, not a dead-end placeholder.
     const pending = memory.zoom(0, 2).split('\n')[1];
     assert.match(pending, /^1\+1\|summary pending; retry zoom in ~\d+s — raw start: long answer .*\u2026$/);
-    assert.throws(() => memory.zoom(1, 2), /No line 1\+2: .*roots: 0\+2, 2\+1\./);
+    // 1+2 is no node (1 is no multiple of 2), so it reads as the two messages instead of failing (#NPO2).
+    assert.deepEqual(memory.zoom(1, 2).split('\n').map(line => line.split('|')[0]), ['1+1', '2+1']);
+    assert.throws(() => memory.zoom(2, 2), /No line 2\+2: it runs past this chat's 3 messages\. The tree's roots: 0\+2, 2\+1\./);
   } finally { await memory.close(); removeDir(dir); }
 });
 
